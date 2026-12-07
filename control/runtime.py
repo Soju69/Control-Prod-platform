@@ -79,23 +79,32 @@ def prepare(instance):
     elif replacement not in source:
         raise RuntimeError("Версия шаблона несовместима с настройкой ассистента")
 
-    build = {"context": "./template"}
+    dockerfile = (template / "Dockerfile").read_text()
+    install = "RUN npm ci --no-audit --no-fund"
+    compile_app = "RUN npm run build"
+    if install not in dockerfile or compile_app not in dockerfile:
+        raise RuntimeError("В Dockerfile шаблона изменились команды сборки")
+    # Prisma needs OpenSSL in the slim Node image to select its correct schema engine.
+    dockerfile = dockerfile.replace(
+        install,
+        "RUN apt-get update --error-on=any && "
+        "apt-get install -y --no-install-recommends openssl ca-certificates && "
+        "rm -rf /var/lib/apt/lists/*\n" + install,
+        1,
+    )
+    build = {"context": "./template", "dockerfile": "Dockerfile.control"}
     build_secrets = {}
     proxy_ca = os.getenv("CODEX_PROXY_CERT")
     if proxy_ca and Path(proxy_ca).is_file():
-        dockerfile = (template / "Dockerfile").read_text()
-        install = "RUN npm ci --no-audit --no-fund"
-        if install not in dockerfile:
-            raise RuntimeError("В Dockerfile шаблона изменилась установка npm")
-        (template / "Dockerfile.control").write_text(dockerfile.replace(
-            install,
+        trusted_run = (
             "RUN --mount=type=secret,id=proxy_ca,required=true "
             "NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca NODE_USE_ENV_PROXY=1 "
-            "npm ci --strict-ssl=true --no-audit --no-fund",
-            1,
-        ))
-        build.update(dockerfile="Dockerfile.control", secrets=["proxy_ca"])
+        )
+        dockerfile = dockerfile.replace(install, trusted_run + install[4:], 1)
+        dockerfile = dockerfile.replace(compile_app, trusted_run + compile_app[4:], 1)
+        build["secrets"] = ["proxy_ca"]
         build_secrets["proxy_ca"] = {"file": str(Path(proxy_ca).resolve())}
+    (template / "Dockerfile.control").write_text(dockerfile)
 
     env = cwd / "runtime.env"
     if not env.exists():
@@ -183,8 +192,8 @@ def launch(instance, password):
         if not password:
             raise RuntimeError("Для создания кабинета нужен начальный пароль")
         compose(instance, "run", "--rm", "-T", "--no-deps", "migrate", "npm", "run",
-                "owner:provision", "--", "--email", instance["email"], "--slug", instance["slug"],
-                "--name", instance["name"], password=password, timeout=90)
+                "owner:provision", "--", f"--email={instance['email']}", f"--slug={instance['slug']}",
+                f"--name={instance['name']}", password=password, timeout=90)
 
 
 def observe(instance):

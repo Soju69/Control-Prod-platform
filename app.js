@@ -1,6 +1,7 @@
 "use strict";
 
 const paths = {
+  reset: '<path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
   box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12 4 7.5M12 12v9"/>',
   users: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m5 9v-2a5 5 0 0 0-3-4.5"/>',
@@ -72,31 +73,121 @@ function total(key) {
   return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
 }
 
+const defaultPositions = {
+  app: [.43, .23], db: [.13, .57], prompt: [.53, .53], rag: [.80, .76],
+};
+const componentLabels = {app: "Приложение", db: "База данных", prompt: "Системный промпт", rag: "RAG-файл"};
+let layouts = JSON.parse(localStorage.getItem("control-prod-layouts") || "{}");
+let drag;
+let suppressClick = false;
+let renderedInstance;
+const rowSelected = () => rows.find(row => row.slug === selected);
+
 function details(row) {
-  if (!row) return '<div class="empty">Выберите инстанс или создайте новый.</div>';
-  const enabled = !["deploying", "stopping"].includes(row.status);
-  const isOn = ["running", "degraded"].includes(row.status);
-  const component = (key, cls, label, subtitle) => '<button class="node ' + cls + '" data-component="' + cls + '">' + icon(key) +
-    '<span class="label">' + label + '</span><small>' + subtitle + '</small></button>';
-  return `<div class="detail-head"><div><div class="detail-heading"><h2>${escape(row.name)}</h2>${badge(row.status)}</div>
-    <small>${escape(row.slug)} · Шаблон -TO</small></div>
-    <div class="detail-actions">${isOn ? '<button data-action="restart" class="secondary">Перезапуск</button>' : ''}
-    <button data-action="${isOn ? "stop" : "start"}" class="secondary" ${enabled ? "" : "disabled"}>${isOn ? "Остановить" : "Запустить"}</button></div></div>
-    ${row.error ? '<p class="notice">' + escape(row.error) + "</p>" : ""}
-    <div class="canvas"><div class="canvas-header"><span>Компоненты инстанса</span></div>
-    <div class="graph">
-      <svg class="graph-lines" viewBox="0 0 300 196" preserveAspectRatio="none" aria-hidden="true">
-        <path d="M150 76v44m0-31c0 24-100 5-100 32m100-32c0 24 100 5 100 32" fill="none" stroke="currentColor" stroke-width="1.4"/>
-        <circle cx="150" cy="91" r="3" fill="#9befad"/>
-      </svg>
-      ${component("box", "app", "Приложение", "Next.js · Docker")}
-      ${component("database", "db", "База данных", "PostgreSQL")}
-      ${component("terminal", "prompt", "Системный промпт", row.prompt ? "Настроен" : "По умолчанию")}
-      ${component("file", "rag", "RAG-файл", row.knowledge ? "Загружен" : "Не загружен")}
-    </div></div>
-    <div class="detail-foot"><div><small>Владелец</small>${escape(row.email)}</div><div><small>Подписка до</small>${date(row.period_end)}</div>
-      <div><small>Ссылки</small>${link(row.public_url, "Студия")} &nbsp; ${link(row.login_url, "Вход")}</div></div>`;
+  if (!row) return '<div class="empty canvas-empty">Выберите копию или создайте инстанс.</div>';
+  const component = (key, type, subtitle) => `<button class="node ${type}" data-component="${type}" aria-label="${componentLabels[type]}">
+    <span class="node-top">${icon(key)}<i class="node-light" aria-hidden="true"></i></span>
+    <span class="label">${componentLabels[type]}</span><small>${subtitle}</small>
+    <i class="port in" aria-hidden="true"></i><i class="port out" aria-hidden="true"></i></button>`;
+  return `<header class="canvas-header"><div class="detail-heading"><h1>${escape(row.name)}</h1>${badge(row.status)}</div>
+    <small>${escape(row.slug)} / Шаблон -TO</small>
+    ${row.error ? '<p class="notice">' + escape(row.error) + "</p>" : ""}</header>
+    <div class="graph" aria-label="Компоненты инстанса">
+      <svg class="graph-lines" aria-hidden="true"><defs><linearGradient id="wire" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop stop-color="#71fa84"/><stop offset=".48" stop-color="#24402a"/><stop offset="1" stop-color="#8cf297"/>
+      </linearGradient></defs>
+      <path data-wire="db"/><path data-wire="prompt"/><path data-wire="rag"/></svg>
+      ${component("box", "app", "Next.js · Docker")}
+      ${component("database", "db", escape(row.db_label || "PostgreSQL"))}
+      ${component("terminal", "prompt", row.prompt ? "Настроен" : "По умолчанию")}
+      ${component("file", "rag", row.knowledge ? "Загружен" : "Не загружен")}
+    </div>
+    <footer class="canvas-footer">
+      <span class="canvas-links">${row.public_url ? link(row.public_url, "Студия") : ""} ${row.login_url ? link(row.login_url, "Кабинет") : ""}</span>
+      <button data-reset class="secondary" aria-label="Сбросить расположение плиток">${icon("reset")}<span>Сбросить расположение</span></button>
+    </footer>`;
 }
+
+function redrawWires(graph) {
+  const app = graph.querySelector(".node.app");
+  const x = app.offsetLeft + app.offsetWidth / 2;
+  const y = app.offsetTop + app.offsetHeight;
+  for (const type of ["db", "prompt", "rag"]) {
+    const node = graph.querySelector(".node." + type);
+    const endX = node.offsetLeft + node.offsetWidth / 2;
+    const endY = node.offsetTop;
+    const bend = Math.max(34, Math.abs(endY - y) * .46);
+    graph.querySelector('[data-wire="' + type + '"]').setAttribute("d",
+      `M ${x} ${y} C ${x} ${y + bend}, ${endX} ${endY - bend}, ${endX} ${endY}`);
+  }
+}
+
+function positionNodes() {
+  const graph = $("details").querySelector(".graph");
+  if (!graph || graph.clientWidth === 0) return;
+  const compact = graph.clientWidth < 570;
+  const mobile = {app: [.48, .10], db: [.06, .48], prompt: [.94, .48], rag: [.48, .88]};
+  for (const node of graph.querySelectorAll(".node")) {
+    const type = node.dataset.component;
+    const [x, y] = layouts[selected]?.[type] || (compact ? mobile : defaultPositions)[type];
+    node.style.left = (x * Math.max(0, graph.clientWidth - node.offsetWidth)) + "px";
+    node.style.top = (y * Math.max(0, graph.clientHeight - node.offsetHeight)) + "px";
+  }
+  redrawWires(graph);
+}
+
+function moveNode(node, x, y) {
+  const graph = node.closest(".graph");
+  const maxX = Math.max(1, graph.clientWidth - node.offsetWidth);
+  const maxY = Math.max(1, graph.clientHeight - node.offsetHeight);
+  const clamp = value => Math.min(1, Math.max(0, value));
+  layouts[selected] = {...layouts[selected], [node.dataset.component]: [clamp(x / maxX), clamp(y / maxY)]};
+  positionNodes();
+}
+
+function saveLayout() {
+  localStorage.setItem("control-prod-layouts", JSON.stringify(layouts));
+}
+
+new ResizeObserver(positionNodes).observe($("details"));
+$("details").addEventListener("pointerdown", event => {
+  const node = event.target.closest(".node");
+  if (!node || event.button !== 0 || !event.isPrimary) return;
+  suppressClick = false;
+  drag = {node, pointer: event.pointerId, x: event.clientX, y: event.clientY,
+    left: node.offsetLeft, top: node.offsetTop, moved: false};
+});
+$("details").addEventListener("pointermove", event => {
+  if (drag?.pointer !== event.pointerId) return;
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+  if (!drag.moved) {
+    drag.node.setPointerCapture(event.pointerId);
+    drag.node.classList.add("dragging");
+    drag.moved = true;
+  }
+  moveNode(drag.node, drag.left + dx, drag.top + dy);
+});
+function endDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  if (drag.moved) {
+    drag.node.classList.remove("dragging");
+    suppressClick = true;
+    saveLayout();
+  }
+  drag = null;
+}
+window.addEventListener("pointerup", endDrag);
+window.addEventListener("pointercancel", endDrag);
+$("details").addEventListener("keydown", event => {
+  const arrow = {ArrowUp: [0,-1], ArrowDown: [0,1], ArrowLeft: [-1,0], ArrowRight: [1,0]}[event.key];
+  const node = event.target.closest(".node");
+  if (!node || !arrow) return;
+  event.preventDefault();
+  moveNode(node, node.offsetLeft + arrow[0] * 12, node.offsetTop + arrow[1] * 12);
+  saveLayout();
+});
 
 function render() {
   const key = location.hash.slice(1);
@@ -115,15 +206,33 @@ function render() {
   $("mode").textContent = demo ? "Демо" : online ? "Подключено" : "Требуется подключение";
   $("mode").classList.toggle("online", !demo && online);
   $("create").disabled = !demo && !online;
+  $("copy-control").hidden = page !== "instances";
+  $("overview").hidden = page === "instances";
+  $("instance-layout").hidden = page !== "instances";
+  if (page === "instances") {
+    if (!rowSelected()) selected = rows[0]?.slug;
+    const options = rows.map(row => `<option value="${escape(row.slug)}">${escape(row.name)}</option>`).join("");
+    if ($("copy").dataset.options !== options) {
+      $("copy").innerHTML = options || "<option>Нет копий</option>";
+      $("copy").dataset.options = options;
+    }
+    $("copy").disabled = !rows.length;
+    if (selected) $("copy").value = selected;
+    const markup = details(rowSelected());
+    if (!drag && markup !== renderedInstance) {
+      $("details").innerHTML = markup;
+      renderedInstance = markup;
+    }
+    positionNodes();
+    return;
+  }
   $("stats").innerHTML = [
     ["box", "Всего инстансов", rows.length, "Клиентские сервисы"],
     ["heart", "Работают", active, "Проверка доступности"],
     ["eye", "Посещения", total("visits"), "За последние 24 часа"],
     ["calendar", "Записи", total("bookings"), "За последние 24 часа"],
   ].map(([glyph, label, value, note]) => `<article class="stat"><div class="stat-top">${label}<span class="stat-icon">${icon(glyph)}</span></div><strong>${fmt(value)}</strong><small>${note}</small></article>`).join("");
-  $("instance-layout").hidden = page !== "instances";
-  $("table-panel").hidden = page === "instances";
-  if (page !== "instances") {
+  {
     const headers = { clients: ["Инстанс", "Владелец", "Кабинет"], subscriptions: ["Инстанс", "Подписка до", "Состояние"], metrics: ["Инстанс", "Посещения", "Записи"] };
     $("table-panel").innerHTML = rows.length ? '<table><thead><tr>' + headers[page].map(label => '<th scope="col">' + label + "</th>").join("") +
       '</tr></thead><tbody>' + rows.map(row => {
@@ -135,19 +244,10 @@ function render() {
         }
         return '<tr><th scope="row">' + escape(row.name) + "</th>" + values.map(value => "<td>" + value + "</td>").join("") + "</tr>";
       }).join("") + "</tbody></table>" : '<p class="empty">Пока нет инстансов.</p>';
-    return;
   }
-  $("count").textContent = rows.length;
-  const filter = $("search").value.trim().toLowerCase();
-  const shown = rows.filter(row => (row.name + " " + row.slug).toLowerCase().includes(filter));
-  if (!shown.some(row => row.slug === selected)) selected = shown[0]?.slug;
-  $("fleet-list").innerHTML = shown.map(row => `<button class="fleet-row ${row.slug === selected ? "selected" : ""}" data-slug="${escape(row.slug)}" aria-pressed="${row.slug === selected}">
-    <span class="instance-mark">${icon("box")}</span><span><b>${escape(row.name)}</b><small>${escape(row.slug)}</small></span>${badge(row.status)}</button>`).join("") ||
-    '<p class="empty">' + (filter ? "Ничего не найдено." : "Список пока пуст.") + "</p>";
-  $("details").innerHTML = details(shown.find(row => row.slug === selected));
 }
 
-async function api(path, method = "GET", data) {
+async function api(path, method = "GET", data, type = "json") {
   const response = await fetch("./api/instances" + path, {
     method, headers: { Authorization: "Bearer " + token, ...(data ? { "Content-Type": "application/json" } : {}) },
     body: data ? JSON.stringify(data) : undefined,
@@ -156,7 +256,7 @@ async function api(path, method = "GET", data) {
     const { detail } = await response.json().catch(() => ({}));
     throw new Error(typeof detail === "string" ? detail : "Проверьте введённые данные");
   }
-  return response.json();
+  return type === "blob" ? response.blob() : response.json();
 }
 
 function notice(message = "") {
@@ -205,7 +305,6 @@ $("create").onclick = () => openDialog("Создать инстанс", `
     const row = demo ? saveDemo({ ...profile, status: "running", prompt: "", knowledge: "", visits: 0, bookings: 0,
       period_end: new Date(Date.now() + 14 * 86400000).toISOString() }) : await api("", "POST", data);
     selected = row.slug;
-    $("search").value = "";
     location.hash = "instances";
     await refresh();
   });
@@ -225,34 +324,92 @@ $("connection").onclick = () => {
     });
 };
 
-$("fleet-list").onclick = event => {
-  const button = event.target.closest("[data-slug]");
-  if (button) { selected = button.dataset.slug; render(); }
+function componentTools(row, component) {
+  const database = component === "db";
+  const busy = ["deploying", "stopping"].includes(row.status);
+  const running = ["running", "degraded"].includes(row.status);
+  const action = running ? "stop" : "start";
+  const actionButtons = database
+    ? '<button type="button" class="secondary" data-db="check">Проверить подключение</button>' +
+      '<button type="button" class="secondary" data-db="backup">Скачать резервную копию</button>'
+    : '<button type="button" class="secondary" data-operation="' + action + '" ' + (busy ? "disabled" : "") + '>' +
+      (running ? "Остановить" : "Запустить") + '</button>' +
+      (running ? '<button type="button" class="secondary" data-operation="restart">Перезапустить</button>' : "");
+  openDialog(componentLabels[component], `
+    <div class="tool-meta">${icon(database ? "database" : "box")}<div><b>${database ? "PostgreSQL" : "Next.js · Docker"}</b>
+    <small>${escape(row.slug)}</small></div>${database ? "" : badge(row.status)}</div>
+    <label>${database ? "Подпись базы на холсте" : "Название инстанса в панели"}
+      <input name="${database ? "db_label" : "name"}" required minlength="${database ? 1 : 2}"
+        maxlength="${database ? 60 : 90}" value="${escape(database ? row.db_label || "PostgreSQL" : row.name)}"></label>
+    ${!database && row.status === "failed" ? '<label>Начальный пароль для повторного запуска<input type="password" id="retry-password" minlength="10" maxlength="128" autocomplete="new-password"></label>' : ""}
+    <div class="tool-actions">${actionButtons}</div>
+    <p id="tool-result" class="help" role="status"></p>`, "Сохранить", async data => {
+    const key = database ? "db_label" : "name";
+    const value = data[key].trim();
+    if (value.length < (database ? 1 : 2)) throw new Error("Заполните название");
+    if (demo) saveDemo({...row, [key]: value});
+    else await api("/" + row.slug + "/settings", "PATCH", {[key]: value});
+    await refresh();
+  });
+  $("dialog").classList.add("inspector");
+  $("fields").querySelectorAll("[data-operation], [data-db]").forEach(button => {
+    button.onclick = async () => {
+      button.disabled = true;
+      $("dialog-error").textContent = "";
+      try {
+        if (button.dataset.operation) {
+          const operation = button.dataset.operation;
+          const password = $("retry-password")?.value;
+          if (demo) saveDemo({...row, status: operation === "stop" ? "stopped" : "running"});
+          else await api("/" + row.slug + "/actions", "POST", {action: operation, ...(password ? {password} : {})});
+          $("dialog").close();
+          await refresh();
+          render();
+        } else if (button.dataset.db === "check") {
+          const result = demo ? {size_bytes: 5767168} : await api("/" + row.slug + "/database");
+          $("tool-result").textContent = (demo ? "Демо · " : "") + "Подключение работает · " +
+            new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 1}).format(result.size_bytes / 1048576) + " МБ";
+        } else if (demo) {
+          $("tool-result").textContent = "Резервная копия доступна в подключённом инстансе.";
+        } else {
+          const backup = await api("/" + row.slug + "/database/backup", "GET", undefined, "blob");
+          const url = URL.createObjectURL(backup);
+          const anchor = Object.assign(document.createElement("a"), {href: url, download: row.slug + ".dump"});
+          anchor.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          $("tool-result").textContent = "Резервная копия скачана.";
+        }
+      } catch (error) {
+        $("dialog-error").textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    };
+  });
+}
+
+$("copy").onchange = event => {
+  selected = event.target.value;
+  render();
 };
 
-$("details").onclick = async event => {
-  const row = rows.find(item => item.slug === selected);
-  const button = event.target.closest("[data-action], [data-component]");
-  if (!row || !button) return;
-  const { action, component } = button.dataset;
-  if (action) {
-    const apply = async data => {
-      if (demo) saveDemo({ ...row, status: action === "stop" ? "stopped" : "running" });
-      else await api("/" + row.slug + "/actions", "POST", { action, ...data });
-      await refresh();
-      render();
-    };
-    if (action === "start" && row.status === "failed" && !demo) {
-      openDialog("Повторить запуск", '<label>Начальный пароль<input type="password" minlength="10" maxlength="128" name="password" autocomplete="new-password"></label><p class="help">Введите пароль, если аккаунт владельца ещё не был создан.</p>',
-        "Запустить", ({ password }) => apply(password ? { password } : {}));
-    } else {
-      button.disabled = true;
-      try { await apply({}); } catch (error) { notice(error.message); render(); }
-    }
+$("details").onclick = event => {
+  if (event.target.closest("[data-reset]")) {
+    delete layouts[selected];
+    saveLayout();
+    positionNodes();
     return;
   }
+  const button = event.target.closest("[data-component]");
+  const row = rowSelected();
+  if (!button || !row) return;
+  if (suppressClick && event.detail !== 0) {
+    suppressClick = false;
+    return;
+  }
+  const component = button.dataset.component;
   if (component === "app" || component === "db") {
-    notice(component === "app" ? "Приложение Next.js, собранное из шаблона -TO." : "У этого инстанса отдельная база PostgreSQL и отдельный том Docker.");
+    componentTools(row, component);
     return;
   }
   const editingPrompt = component === "prompt";
@@ -266,6 +423,7 @@ $("details").onclick = async event => {
     else await api("/" + row.slug + "/assistant", "PUT", configuration);
     await refresh();
   });
+  $("dialog").classList.add("inspector");
   if (!editingPrompt) $("knowledge-file").onchange = async event => {
     const file = event.target.files[0];
     if (!file) return;
@@ -291,7 +449,7 @@ $("dialog-form").onsubmit = async event => {
   }
 };
 $("close").onclick = $("cancel").onclick = () => $("dialog").close();
-$("search").oninput = render;
+$("dialog").addEventListener("close", () => $("dialog").classList.remove("inspector"));
 window.addEventListener("hashchange", render);
 render();
 refresh();

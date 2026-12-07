@@ -12,9 +12,10 @@ BASE_PORT = int(os.getenv("CONTROL_BASE_PORT", "15000"))
 DOMAIN = os.getenv("CONTROL_CLIENT_DOMAIN", "")
 
 
-def run(args, cwd, password=None, timeout=90):
+def run(args, cwd, password=None, timeout=90, output=None):
     result = subprocess.run(
-        args, cwd=cwd, input=password, text=True, capture_output=True, timeout=timeout,
+        args, cwd=cwd, input=password, text=True, stdout=output or subprocess.PIPE,
+        stderr=subprocess.PIPE, timeout=timeout,
         env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     )
     if result.returncode:
@@ -34,12 +35,12 @@ def origin(instance):
     return f"https://{instance['slug']}.{DOMAIN}" if DOMAIN else f"http://localhost:{port}"
 
 
-def compose(instance, *args, password=None, timeout=90):
+def compose(instance, *args, password=None, timeout=90, output=None):
     cwd = folder(instance)
     return run(
         ["docker", "compose", "--project-name", f"control-{instance['slug']}",
          "--env-file", "runtime.env", "-f", "stack.json", *args],
-        cwd, password, timeout,
+        cwd, password, timeout, output,
     )
 
 

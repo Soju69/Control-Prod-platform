@@ -25,20 +25,22 @@
     </div>
   </aside>
   <main>
-    <header class="topbar"><div><span class="top-muted">Рабочее пространство</span><span class="slash">/</span><span id="breadcrumb">Инстансы</span></div><span id="mode" class="mode"></span></header>
-    <div class="content">
-      <section class="page-head"><div><h1 id="page-title">Инстансы</h1><p id="page-description">Развёртывание и мониторинг клиентских сервисов.</p></div><button id="create" class="primary"><span data-icon="plus"></span>Создать инстанс</button></section>
-      <p id="notice" class="notice" role="status" hidden></p>
+    <header class="topbar">
+      <div class="breadcrumb"><span data-icon="layers"></span><span id="breadcrumb">Инстансы</span></div>
+      <div class="toolbar">
+        <span id="mode" class="mode"></span>
+        <label id="copy-control" class="copy-control"><span>Копия</span><select id="copy" aria-label="Копия продукта"></select></label>
+        <button id="create" class="primary" aria-label="Создать инстанс"><span data-icon="plus"></span><span class="create-label">Создать</span></button>
+      </div>
+    </header>
+    <p id="notice" class="notice global-notice" role="status" hidden></p>
+    <section id="instance-layout" class="instance-layout" aria-label="Рабочее поле инстанса">
+      <div id="details" class="details"></div>
+    </section>
+    <div id="overview" class="content" hidden>
+      <section class="page-head"><h1 id="page-title"></h1><p id="page-description"></p></section>
       <section class="stats" id="stats" aria-label="Сводка"></section>
-      <section id="instance-layout" class="instance-layout">
-        <article class="panel fleet">
-          <div class="panel-heading"><h2>Инстансы</h2><span class="count" id="count"></span></div>
-          <div class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск инстансов" aria-label="Поиск инстансов"></div>
-          <div id="fleet-list"></div>
-        </article>
-        <article class="panel details" id="details" aria-live="polite"></article>
-      </section>
-      <section id="table-panel" class="panel table-panel" hidden></section>
+      <section id="table-panel" class="panel table-panel"></section>
     </div>
   </main>
   <dialog id="dialog"><form id="dialog-form">

@@ -3,6 +3,7 @@ import os
 import secrets
 import sqlite3
 import subprocess
+import tempfile
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
@@ -11,8 +12,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, EmailStr, StringConstraints
+from starlette.background import BackgroundTask
 
 from . import runtime
 
@@ -33,6 +36,11 @@ class Create(BaseModel):
 class Assistant(BaseModel):
     prompt: Prompt
     knowledge: Knowledge
+
+
+class InstanceSettings(BaseModel):
+    name: Name | None = None
+    db_label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
 
 
 class Action(BaseModel):
@@ -107,8 +115,10 @@ async def lifespan(app):
         id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
         email TEXT NOT NULL, status TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '',
         knowledge TEXT NOT NULL DEFAULT '', error TEXT, visits INTEGER, bookings INTEGER,
-        period_end TEXT, checked_at TEXT
+        period_end TEXT, checked_at TEXT, db_label TEXT NOT NULL DEFAULT 'PostgreSQL'
     )""")
+    if "db_label" not in {column["name"] for column in query("PRAGMA table_info(instances)")}:
+        query("ALTER TABLE instances ADD COLUMN db_label TEXT NOT NULL DEFAULT 'PostgreSQL'")
     query("""UPDATE instances SET status = 'failed', error = 'Операция прервана перезапуском панели'
              WHERE status IN ('deploying', 'stopping')""")
     app.state.operations = ThreadPoolExecutor(max_workers=1)
@@ -174,6 +184,42 @@ def update_assistant(slug: Slug, data: Assistant):
         updated, = query("UPDATE instances SET prompt = ?, knowledge = ? WHERE slug = ? RETURNING *",
                          data.prompt, data.knowledge, slug)
         return view(updated)
+
+
+@app.patch("/api/instances/{slug}/settings", dependencies=admin)
+def instance_settings(slug: Slug, data: InstanceSettings):
+    updated = query("""UPDATE instances SET name = COALESCE(?, name), db_label = COALESCE(?, db_label)
+                       WHERE slug = ? RETURNING *""",
+                    data.name, data.db_label, slug)
+    if not updated:
+        raise HTTPException(404, "Инстанс не найден")
+    return view(updated[0])
+
+
+@app.get("/api/instances/{slug}/database", dependencies=admin)
+def database_status(slug: Slug):
+    row = get(slug)
+    try:
+        result = runtime.sql(row, "SELECT pg_database_size(current_database())")
+        return {"ok": True, "size_bytes": int(result)}
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        raise HTTPException(503, "База данных недоступна") from error
+
+
+@app.get("/api/instances/{slug}/database/backup", dependencies=admin)
+def database_backup(slug: Slug):
+    row = get(slug)
+    with tempfile.NamedTemporaryFile(prefix="backup-", dir=runtime.ROOT, delete=False) as stream:
+        path = Path(stream.name)
+        try:
+            runtime.compose(row, "exec", "-T", "db", "pg_dump", "-U", "studio", "-Fc", "studio",
+                            timeout=300, output=stream)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            path.unlink(missing_ok=True)
+            raise HTTPException(503, "Не удалось создать резервную копию") from error
+    return FileResponse(path, filename=f"{slug}.dump", media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store"},
+                        background=BackgroundTask(path.unlink, missing_ok=True))
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "web", html=True), name="web")

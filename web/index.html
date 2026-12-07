@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Инстансы · Control Prod</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#instances"><span class="brand-mark" data-icon="layers"></span><span>Control<span class="brand-muted"> Prod</span></span></a>
+    <div class="workspace"><span class="workspace-mark">C</span><span><b>Рабочее пространство</b><small>Панель оператора</small></span></div>
+    <div class="nav-caption">УПРАВЛЕНИЕ</div>
+    <nav>
+      <a href="#instances" data-page="instances"><span data-icon="box"></span>Инстансы</a>
+      <a href="#clients" data-page="clients"><span data-icon="users"></span>Клиенты</a>
+      <a href="#subscriptions" data-page="subscriptions"><span data-icon="card"></span>Подписки</a>
+      <a href="#metrics" data-page="metrics"><span data-icon="chart"></span>Метрики</a>
+    </nav>
+    <div class="sidebar-bottom">
+      <button id="connection"><span data-icon="settings"></span><span id="connection-label">Подключение</span></button>
+      <div class="operator"><span class="avatar">CP</span><span><b>Control Prod</b><small>Оператор</small></span></div>
+    </div>
+  </aside>
+  <main>
+    <header class="topbar"><div><span class="top-muted">Рабочее пространство</span><span class="slash">/</span><span id="breadcrumb">Инстансы</span></div><span id="mode" class="mode"></span></header>
+    <div class="content">
+      <section class="page-head"><div><h1 id="page-title">Инстансы</h1><p id="page-description">Развёртывание и мониторинг клиентских сервисов.</p></div><button id="create" class="primary"><span data-icon="plus"></span>Создать инстанс</button></section>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <section class="stats" id="stats" aria-label="Сводка"></section>
+      <section id="instance-layout" class="instance-layout">
+        <article class="panel fleet">
+          <div class="panel-heading"><h2>Инстансы</h2><span class="count" id="count"></span></div>
+          <div class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск инстансов" aria-label="Поиск инстансов"></div>
+          <div id="fleet-list"></div>
+        </article>
+        <article class="panel details" id="details" aria-live="polite"></article>
+      </section>
+      <section id="table-panel" class="panel table-panel" hidden></section>
+    </div>
+  </main>
+  <dialog id="dialog"><form id="dialog-form">
+    <header><h2 id="dialog-title"></h2><button id="close" type="button" class="icon-button" aria-label="Закрыть" data-icon="close"></button></header>
+    <div id="fields"></div>
+    <p id="dialog-error" role="alert"></p>
+    <footer><button id="cancel" class="secondary" type="button">Отмена</button><button id="submit" class="primary" type="submit">Сохранить</button></footer>
+  </form></dialog>
+</body>
+</html>
